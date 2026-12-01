@@ -1,4 +1,5 @@
 #include "OledDisplay.h"
+#include "UptimeCounter.h"
 
 #include <Arduino.h>
 #include <Adafruit_SSD1306.h>
@@ -113,6 +114,9 @@ void OledDisplay::nextPage() {
       currentPage_ = Page::Uptime;
       break;
     case Page::Uptime:
+      currentPage_ = Page::UptimeHistory;
+      break;
+    case Page::UptimeHistory:
       currentPage_ = Page::ResetReason;
       break;
     case Page::ResetReason:
@@ -128,7 +132,8 @@ void OledDisplay::render(uint64_t currentUptimeSeconds,
                          uint64_t previousUptimeSeconds,
                          bool hasPreviousSession,
                          uint32_t batteryMillivolts,
-                         uint8_t batteryPercent) {
+                         uint8_t batteryPercent,
+                         const UptimeCounter& uptime) {
   if (historyCount_ == 0) {
     showStartup();
     return;
@@ -156,6 +161,9 @@ void OledDisplay::render(uint64_t currentUptimeSeconds,
       break;
     case Page::ResetReason:
       drawResetReasonPage();
+      break;
+    case Page::UptimeHistory:
+      drawUptimeHistoryPage(uptime);
       break;
     case Page::Battery:
       drawBatteryPage(batteryMillivolts, batteryPercent);
@@ -308,6 +316,24 @@ void OledDisplay::drawUptimePage(uint64_t currentUptimeSeconds,
     display_.print("--");
   }
 
+  display_.display();
+}
+
+void OledDisplay::drawUptimeHistoryPage(const UptimeCounter& uptime) {
+  display_.clearDisplay();
+  drawHeader("ULTIMAS 3 SESSOES");
+  for (uint8_t index = 0; index < 3; ++index) {
+    display_.setCursor(4, 21 + index * 14);
+    display_.print(index + 1);
+    display_.print(". ");
+    if (index < uptime.previousSessionCount()) {
+      char duration[16];
+      formatDuration(uptime.previousSessionSeconds(index), duration, sizeof(duration));
+      display_.print(duration);
+    } else {
+      display_.print("--");
+    }
+  }
   display_.display();
 }
 

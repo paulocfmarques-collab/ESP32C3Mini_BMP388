@@ -57,7 +57,9 @@ The button is connected between GPIO 4 and GND. The firmware configures GPIO 4 w
 - Released: HIGH
 - Pressed: LOW
 - One debounced press advances one screen
-- The seventh screen (battery) wraps back to the home screen
+- The eighth screen (battery) wraps back to the home screen
+- The sixth screen shows the three previous sessions, newest first
+- Each button press while awake advances the page and restarts the 60-second timeout. Holding the button keeps the device awake. The OLED turns off during up to 300 seconds of deep sleep. The GPIO4 button wakes the ESP32 early, and the timer wakes it automatically after five minutes.
 
 No external pull-up resistor is required for this wiring.
 

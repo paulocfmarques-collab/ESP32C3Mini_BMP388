@@ -1,6 +1,7 @@
 #include <Wire.h>
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_BMP3XX.h>
+#include <esp_sleep.h>
 
 #include "Bmp388Sensor.h"
 #include "OledDisplay.h"
@@ -18,6 +19,8 @@ constexpr uint8_t BATTERY_SAMPLE_COUNT = 16;
 constexpr uint32_t BATTERY_EMPTY_MV = 3200;
 constexpr uint32_t BATTERY_FULL_MV = 4200;
 constexpr uint32_t UPDATE_INTERVAL_MS = 1000;
+constexpr uint32_t AWAKE_INTERVAL_MS = 60UL * 1000UL;
+constexpr uint32_t SLEEP_SECONDS = 300;
 
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 Adafruit_BMP3XX bmp;
@@ -28,9 +31,41 @@ SerialLogger logger;
 UptimeCounter uptime;
 WatchdogManager watchdog;
 bool watchdogReady = false;
+bool displayReady = false;
 uint32_t lastReadingMilliseconds = 0;
 bool hasReadings = false;
 uint32_t displayedBatteryMillivolts = 0;
+uint32_t awakeStartedMilliseconds = 0;
+
+void sleepIfDue() {
+  // Keep the device awake while held, including presses at the timeout boundary.
+  if (digitalRead(BUTTON_PIN) == LOW) {
+    awakeStartedMilliseconds = millis();
+    return;
+  }
+  if (static_cast<uint32_t>(millis() - awakeStartedMilliseconds) < AWAKE_INTERVAL_MS) {
+    return;
+  }
+  if (esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(SLEEP_SECONDS) * 1000000ULL) != ESP_OK) {
+    Serial.println("Falha ao configurar despertar do deep sleep");
+    awakeStartedMilliseconds = millis();
+    return;
+  }
+  if (esp_deep_sleep_enable_gpio_wakeup(1ULL << BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW) != ESP_OK) {
+    Serial.println("Falha ao configurar despertar pelo botao");
+    awakeStartedMilliseconds = millis();
+    return;
+  }
+  if (!uptime.prepareForSleep()) {
+    Serial.println("Falha ao salvar uptime antes do deep sleep");
+  }
+  if (displayReady) {
+    oled.ssd1306_command(SSD1306_DISPLAYOFF);
+  }
+  Serial.println("Deep sleep por ate 300 segundos; botao acorda");
+  Serial.flush();
+  esp_deep_sleep_start();
+}
 
 uint32_t readBatteryMillivolts() {
   uint32_t sum = 0;
@@ -49,7 +84,9 @@ uint8_t batteryPercent(uint32_t millivolts) {
 }  // namespace
 
 void setup() {
+  awakeStartedMilliseconds = millis();
   Serial.begin(115200);
+  pageButton.begin();
 
   watchdogReady = watchdog.begin(10);
   if (!watchdogReady) {
@@ -62,17 +99,18 @@ void setup() {
 
   Wire.begin(SDA_PIN, SCL_PIN);
 
-  if (!display.begin()) {
+  displayReady = display.begin();
+  if (!displayReady) {
     Serial.println("OLED nao encontrado");
     while (true) {
       if (watchdogReady) {
         watchdog.feed();
       }
+      sleepIfDue();
       delay(UPDATE_INTERVAL_MS);
     }
   }
 
-  pageButton.begin();
   pinMode(BATTERY_PIN, INPUT);
   analogSetPinAttenuation(BATTERY_PIN, ADC_11db);
   display.showStartup();
@@ -84,6 +122,7 @@ void setup() {
       if (watchdogReady) {
         watchdog.feed();
       }
+      sleepIfDue();
       delay(UPDATE_INTERVAL_MS);
     }
   }
@@ -101,9 +140,12 @@ void loop() {
 
   bool shouldRender = false;
   if (pageButton.wasPressed()) {
+    awakeStartedMilliseconds = millis();
     display.nextPage();
     shouldRender = true;
   }
+
+  sleepIfDue();
 
   const uint32_t now = millis();
   if (!hasReadings ||
@@ -137,7 +179,7 @@ void loop() {
                    uptime.previousSessionSeconds(),
                    uptime.hasPreviousSession(),
                    displayedBatteryMillivolts,
-                   batteryPercent(displayedBatteryMillivolts));
+                   batteryPercent(displayedBatteryMillivolts), uptime);
   }
 
   delay(5);

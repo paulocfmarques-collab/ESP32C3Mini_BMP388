@@ -6,6 +6,7 @@
 #include "SensorReading.h"
 
 class Adafruit_SSD1306;
+class UptimeCounter;
 
 class OledDisplay {
  public:
@@ -19,7 +20,8 @@ class OledDisplay {
               uint64_t previousUptimeSeconds,
               bool hasPreviousSession,
               uint32_t batteryMillivolts,
-              uint8_t batteryPercent);
+              uint8_t batteryPercent,
+              const UptimeCounter& uptime);
   void showError(const char* message);
 
  private:
@@ -29,6 +31,7 @@ class OledDisplay {
     Temperature,
     Altitude,
     Uptime,
+    UptimeHistory,
     ResetReason,
     Battery
   };
@@ -51,6 +54,7 @@ class OledDisplay {
                       uint64_t previousUptimeSeconds,
                       bool hasPreviousSession);
   void drawResetReasonPage();
+  void drawUptimeHistoryPage(const UptimeCounter& uptime);
   void drawBatteryPage(uint32_t millivolts, uint8_t percent);
   float valueFor(const SensorReading& reading, GraphMetric metric) const;
 
