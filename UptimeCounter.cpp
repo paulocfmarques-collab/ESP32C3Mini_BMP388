@@ -5,11 +5,13 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <sys/time.h>
+#include <algorithm>
 
 namespace {
 constexpr char PREFERENCES_NAMESPACE[] = "bmp388";
 constexpr char SESSION_KEY[] = "session_ms";
-constexpr char HISTORY_KEY[] = "uptime_history";
+constexpr char HISTORY_KEY[] = "uptime_records";
+constexpr char LEGACY_HISTORY_KEY[] = "uptime_history";
 constexpr uint64_t SAVE_INTERVAL_MS = 60ULL * 1000ULL;
 RTC_DATA_ATTR uint64_t sessionStartedMilliseconds = 0;
 RTC_DATA_ATTR bool sleepPrepared = false;
@@ -44,13 +46,31 @@ bool UptimeCounter::begin() {
       storageReady_ = false;
       return false;
     }
+  } else if (preferences_.getBytesLength(LEGACY_HISTORY_KEY) == 4 * sizeof(uint64_t)) {
+    uint64_t legacy[4];
+    if (preferences_.getBytes(LEGACY_HISTORY_KEY, legacy, sizeof(legacy)) != sizeof(legacy)) {
+      storageReady_ = false;
+      return false;
+    }
+    sessionsMilliseconds_[0] = legacy[0];
+    sessionsMilliseconds_[1] = legacy[1];
+    std::copy(legacy + 1, legacy + 4, sessionsMilliseconds_ + 2);
   } else if (preferences_.isKey(SESSION_KEY)) {
     sessionsMilliseconds_[0] = preferences_.getULong64(SESSION_KEY, 0);
   }
 
+  // Sort migrated records, keeping empty slots at the end.
+  const auto longerFirst = [](uint64_t left, uint64_t right) {
+    return left != UINT64_MAX && (right == UINT64_MAX || left > right);
+  };
+  std::sort(sessionsMilliseconds_ + 2, sessionsMilliseconds_ + 5, longerFirst);
   if (!resumeSession && sessionsMilliseconds_[0] != UINT64_MAX) {
-    for (uint8_t index = 3; index > 0; --index) {
-      sessionsMilliseconds_[index] = sessionsMilliseconds_[index - 1];
+    sessionsMilliseconds_[1] = sessionsMilliseconds_[0];
+    uint64_t candidate = sessionsMilliseconds_[0];
+    for (uint8_t index = 2; index < 5; ++index) {
+      if (longerFirst(candidate, sessionsMilliseconds_[index])) {
+        std::swap(candidate, sessionsMilliseconds_[index]);
+      }
     }
   }
 
@@ -83,28 +103,42 @@ bool UptimeCounter::update() {
                                sizeof(sessionsMilliseconds_)) == sizeof(sessionsMilliseconds_);
 }
 
+bool UptimeCounter::clearRecordsKeepingPrevious() {
+  if (!storageReady_) {
+    return false;
+  }
+  const uint64_t records[5] = {uptimeMilliseconds(), sessionsMilliseconds_[1],
+                               sessionsMilliseconds_[1], UINT64_MAX, UINT64_MAX};
+  if (preferences_.putBytes(HISTORY_KEY, records, sizeof(records)) != sizeof(records)) {
+    return false;
+  }
+  std::copy(records, records + 5, sessionsMilliseconds_);
+  lastSaveAttemptMilliseconds_ = sessionsMilliseconds_[0];
+  return true;
+}
+
 uint64_t UptimeCounter::currentSessionSeconds() const {
   return uptimeMilliseconds() / 1000;
 }
 
 uint64_t UptimeCounter::previousSessionSeconds() const {
-  return previousSessionSeconds(0);
+  return hasPreviousSession() ? sessionsMilliseconds_[1] / 1000 : 0;
 }
 
 bool UptimeCounter::hasPreviousSession() const {
-  return previousSessionCount() > 0;
+  return sessionsMilliseconds_[1] != UINT64_MAX;
 }
 
-uint64_t UptimeCounter::previousSessionSeconds(uint8_t index) const {
-  if (index >= previousSessionCount()) {
+uint64_t UptimeCounter::longestSessionSeconds(uint8_t index) const {
+  if (index >= longestSessionCount()) {
     return 0;
   }
-  return sessionsMilliseconds_[index + 1] / 1000;
+  return sessionsMilliseconds_[index + 2] / 1000;
 }
 
-uint8_t UptimeCounter::previousSessionCount() const {
+uint8_t UptimeCounter::longestSessionCount() const {
   uint8_t count = 0;
-  while (count < 3 && sessionsMilliseconds_[count + 1] != UINT64_MAX) {
+  while (count < 3 && sessionsMilliseconds_[count + 2] != UINT64_MAX) {
     ++count;
   }
   return count;

@@ -18,7 +18,7 @@
 
 ## Overview
 
-This project reads temperature and pressure from a BMP388, estimates altitude, and presents the data on a 128x64 SSD1306 OLED. A single push button cycles through eight screens, including a battery monitor and uptime history. The firmware records the three previous sessions in ESP32 Preferences and uses the task watchdog to recover from a stalled main loop.
+This project reads temperature and pressure from a BMP388, estimates altitude, and presents the data on a 128x64 SSD1306 OLED. A single push button cycles through eight screens, including a battery monitor and uptime history. The firmware records the three longest completed sessions in ESP32 Preferences and uses the task watchdog to recover from a stalled main loop.
 
 The OLED's physical yellow strip is reserved for the screen title and short status text. Sensor readings and graphs occupy the remaining display area.
 
@@ -28,7 +28,7 @@ The OLED's physical yellow strip is reserved for the screen title and short stat
 - SSD1306 OLED support at I2C address `0x3C`.
 - Eight circularly navigated screens.
 - Three rolling, auto-scaled sensor graphs with 120 one-second samples.
-- Current uptime and the three previous sessions, including periodic Preferences storage.
+- Current uptime and the three longest completed sessions, including periodic Preferences storage.
 - Reset-reason diagnostics using the ESP32 reset-reason API.
 - 10-second task watchdog with panic enabled.
 - Separate classes for sensor access, display rendering, button input, serial logging, uptime storage, and watchdog control.
@@ -37,6 +37,8 @@ The OLED's physical yellow strip is reserved for the screen title and short stat
 
 Press the button once to advance. After screen 8, the next press returns to screen 1.
 
+Hold the button for 3 seconds to clear the uptime records and keep only the most recently completed session. The current session continues counting. After a successful save, the OLED opens `3 MAIORES UPTIMES` with the retained session and two empty entries. The action runs once per hold, including a hold that wakes the device from deep sleep. A new session can enter the ranking after the next power-on or reset.
+
 | Screen | Content |
 | --- | --- |
 | 1 | Live temperature, pressure, altitude, and formatted current uptime |
@@ -44,7 +46,7 @@ Press the button once to advance. After screen 8, the next press returns to scre
 | 3 | Temperature graph in C |
 | 4 | Altitude graph in m |
 | 5 | Current and previous session uptime in seconds |
-| 6 | Three previous sessions, newest first, in days, hours, and minutes |
+| 6 | Three longest completed sessions, longest first, in `DDdHH:MM:SS` format |
 | 7 | Reason for the most recent ESP32 startup/reset |
 | 8 | Battery charge bar, estimated percentage, and measured voltage |
 
@@ -64,9 +66,11 @@ The assembled unit ran for approximately **33 hours on battery power** with cont
 
 ## Battery saving cycle
 
+GPIO4 deep-sleep wakeup uses the API appropriate to the installed ESP-IDF version: `esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown` on version 6 and later, and `esp_deep_sleep_enable_gpio_wakeup` on earlier versions.
+
 The ESP32 stays awake for 60 seconds after startup or the most recent button interaction, turns off the OLED, and enters deep sleep for up to 300 seconds. The GPIO4 button wakes it early at any time. While awake, each press advances the page and restarts the one-minute countdown. Holding the button keeps the device awake. The press used to wake the device opens the home page. Timing is configured by `AWAKE_INTERVAL_MS` and `SLEEP_SECONDS` in the sketch. On each wake, graph history starts fresh.
 
-Uptime uses the internal system clock (`gettimeofday`) and an RTC-retained session start to include the actual time asleep, including early button wakes. Timer and button wakes continue the same session and preserve the three previous sessions. Accuracy during sleep follows the internal RTC clock. The firmware saves the actual elapsed uptime immediately before sleeping and again on wake. If power is lost during sleep, the last checkpoint can omit up to approximately five minutes. The regulator, charger, battery divider, and connected modules still contribute to battery consumption during deep sleep. Battery runtime with this cycle needs a new measurement.
+Uptime uses the internal system clock (`gettimeofday`) and an RTC-retained session start to include the actual time asleep, including early button wakes. Timer and button wakes continue the same session and preserve the three longest completed sessions. Accuracy during sleep follows the internal RTC clock. The firmware saves the actual elapsed uptime immediately before sleeping and again on wake. If power is lost during sleep, the last checkpoint can omit up to approximately five minutes. The regulator, charger, battery divider, and connected modules still contribute to battery consumption during deep sleep. Battery runtime with this cycle needs a new measurement.
 
 See [PINOUT.md](./PINOUT.md) for the wiring table, button connection, I2C addresses, and power notes.
 
@@ -96,13 +100,13 @@ See [PINOUT.md](./PINOUT.md) for the wiring table, button connection, I2C addres
 
 ### Uptime storage
 
-The current session uses the ESP32-C3 internal system clock and an RTC-retained start time to measure elapsed time including deep sleep. The home screen shows days, hours, and minutes (for example, `15d09:15`). The uptime screen shows the current session and last saved session in seconds. The `ULTIMAS 3 SESSOES` screen shows the three previous sessions, newest first, in days, hours, and minutes. Missing entries appear as `--`.
+The current session uses the ESP32-C3 internal system clock and an RTC-retained start time to measure elapsed time including deep sleep. The home screen shows days, hours, and minutes (for example, `15d09:15`). The uptime screen shows the current session and last saved session in seconds. The `3 MAIORES UPTIMES` screen shows the three longest completed sessions, longest first, as `DDdHH:MM:SS` (for example, `01d09:15:50`). Durations are stored in milliseconds and converted to days, hours, minutes, and seconds for display. Missing entries appear as `--`.
 
-On a power-on or reset, the firmware archives the last current-session checkpoint and starts a new session. A timer or button wake from deep sleep continues the existing session. It stores the current checkpoint and history together in one Preferences value, `uptime_history`, in the `bmp388` namespace, updating it every 60 awake seconds, before sleeping, and on wake. The previous firmware's `session_ms` checkpoint is imported when the new history is first created. A checkpoint from firmware with the earlier double-counting bug can still contain an inflated value until it leaves the three-session history.
+On a power-on or reset, the firmware compares the last current-session checkpoint with the three longest completed sessions and keeps the top three in descending order. Equal durations from separate sessions may occupy separate entries. The previous-session display retains the most recently completed session, independently of its rank. A new session then starts. A timer or button wake from deep sleep continues the existing session. It stores the current checkpoint and history together in one Preferences value, `uptime_records`, in the `bmp388` namespace, updating it every 60 awake seconds, before sleeping, and on wake. The previous firmware's `uptime_history` values are imported and sorted when the records are first created, with `session_ms` as a fallback. Older sessions already discarded by previous firmware cannot be recovered. A checkpoint from firmware with the earlier double-counting bug can still contain an inflated value and may remain among the longest records.
 
 An abrupt power loss can leave up to roughly one awake minute or five sleeping minutes of the current session unrecorded. Preferences initialization or write failures are reported over Serial. If Preferences cannot be opened, the current-session counter still runs but cannot be preserved.
 
-For a battery runtime test, charge the battery and start a fresh session with the ESP32 powered only by the battery. After it shuts down, power the ESP32 again and check `SESSAO ANTERIOR (s)` on the uptime screen or entry 1 on the history screen. This is the last saved elapsed time. Sessions shorter than 60 seconds may appear as zero because the initial checkpoint is written during startup.
+For a battery runtime test, charge the battery and start a fresh session with the ESP32 powered only by the battery. After it shuts down, power the ESP32 again and check `SESSAO ANTERIOR (s)` on the uptime screen (the records screen shows the longest completed sessions). This is the last saved elapsed time. Sessions shorter than 60 seconds may appear as zero because the initial checkpoint is written during startup.
 
 ### Watchdog
 
@@ -124,7 +128,7 @@ The firmware prints temperature, pressure, and altitude at 115200 baud. `Bateria
 | `PageButton.h/.cpp` | Debounced, active-low screen navigation |
 | `SerialLogger.h/.cpp` | Sensor output over Serial |
 | `SensorReading.h` | Shared sensor-reading data structure |
-| `UptimeCounter.h/.cpp` | Current uptime and three previous sessions with Preferences storage |
+| `UptimeCounter.h/.cpp` | Current uptime and three longest completed sessions with Preferences storage |
 | `WatchdogManager.h/.cpp` | ESP-IDF task-watchdog setup and feeding |
 
 ## Troubleshooting

@@ -58,7 +58,8 @@ The button is connected between GPIO 4 and GND. The firmware configures GPIO 4 w
 - Pressed: LOW
 - One debounced press advances one screen
 - The eighth screen (battery) wraps back to the home screen
-- The sixth screen shows the three previous sessions, newest first
+- The sixth screen shows the three longest completed sessions, longest first
+- Holding the button for 3 seconds clears the uptime records, retains only the last completed session, and opens the records screen. Release the button before repeating the action. The current session continues counting.
 - Each button press while awake advances the page and restarts the 60-second timeout. Holding the button keeps the device awake. The OLED turns off during up to 300 seconds of deep sleep. The GPIO4 button wakes the ESP32 early, and the timer wakes it automatically after five minutes.
 
 No external pull-up resistor is required for this wiring.

@@ -22,6 +22,9 @@ bool PageButton::wasPressed() {
   if (readingHigh != lastReadingHigh_) {
     lastReadingHigh_ = readingHigh;
     lastChangeMilliseconds_ = now;
+    if (readingHigh) {
+      holdReported_ = false;
+    }
   }
 
   if (static_cast<uint32_t>(now - lastChangeMilliseconds_) <
@@ -35,4 +38,13 @@ bool PageButton::wasPressed() {
 
   stableStateHigh_ = readingHigh;
   return !stableStateHigh_;
+}
+
+bool PageButton::wasHeld() {
+  if (stableStateHigh_ || lastReadingHigh_ || holdReported_ ||
+      static_cast<uint32_t>(millis() - lastChangeMilliseconds_) < 3000) {
+    return false;
+  }
+  holdReported_ = true;
+  return true;
 }

@@ -2,6 +2,7 @@
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_BMP3XX.h>
 #include <esp_sleep.h>
+#include <esp_idf_version.h>
 
 #include "Bmp388Sensor.h"
 #include "OledDisplay.h"
@@ -51,7 +52,14 @@ void sleepIfDue() {
     awakeStartedMilliseconds = millis();
     return;
   }
-  if (esp_deep_sleep_enable_gpio_wakeup(1ULL << BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW) != ESP_OK) {
+#if ESP_IDF_VERSION_MAJOR >= 6
+  const esp_err_t buttonWakeResult = esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(
+      1ULL << BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW);
+#else
+  const esp_err_t buttonWakeResult = esp_deep_sleep_enable_gpio_wakeup(
+      1ULL << BUTTON_PIN, ESP_GPIO_WAKEUP_GPIO_LOW);
+#endif
+  if (buttonWakeResult != ESP_OK) {
     Serial.println("Falha ao configurar despertar pelo botao");
     awakeStartedMilliseconds = millis();
     return;
@@ -143,6 +151,17 @@ void loop() {
     awakeStartedMilliseconds = millis();
     display.nextPage();
     shouldRender = true;
+  }
+  if (pageButton.wasHeld()) {
+    awakeStartedMilliseconds = millis();
+    if (uptime.clearRecordsKeepingPrevious()) {
+      Serial.println("Recordes limpos; ultima sessao preservada");
+      display.showUptimeRecords();
+      shouldRender = true;
+    } else {
+      Serial.println("Falha ao limpar recordes de uptime");
+      display.showError("Falha ao limpar");
+    }
   }
 
   sleepIfDue();

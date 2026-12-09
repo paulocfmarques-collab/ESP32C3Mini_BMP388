@@ -16,6 +16,7 @@ class OledDisplay {
   void showStartup();
   void recordReading(const SensorReading& reading);
   void nextPage();
+  void showUptimeRecords();
   void render(uint64_t currentUptimeSeconds,
               uint64_t previousUptimeSeconds,
               bool hasPreviousSession,

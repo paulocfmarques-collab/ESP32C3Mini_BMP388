@@ -38,6 +38,14 @@ void formatSeconds(uint64_t seconds, char* output, size_t outputSize) {
            static_cast<unsigned long long>(seconds));
 }
 
+void formatRecordDuration(uint64_t totalSeconds, char* output, size_t outputSize) {
+  snprintf(output, outputSize, "%02llud%02llu:%02llu:%02llu",
+           static_cast<unsigned long long>(totalSeconds / 86400),
+           static_cast<unsigned long long>((totalSeconds / 3600) % 24),
+           static_cast<unsigned long long>((totalSeconds / 60) % 60),
+           static_cast<unsigned long long>(totalSeconds % 60));
+}
+
 const char* resetReasonText(esp_reset_reason_t reason) {
   switch (reason) {
     case ESP_RST_UNKNOWN:
@@ -126,6 +134,10 @@ void OledDisplay::nextPage() {
       currentPage_ = Page::Home;
       break;
   }
+}
+
+void OledDisplay::showUptimeRecords() {
+  currentPage_ = Page::UptimeHistory;
 }
 
 void OledDisplay::render(uint64_t currentUptimeSeconds,
@@ -321,14 +333,14 @@ void OledDisplay::drawUptimePage(uint64_t currentUptimeSeconds,
 
 void OledDisplay::drawUptimeHistoryPage(const UptimeCounter& uptime) {
   display_.clearDisplay();
-  drawHeader("ULTIMAS 3 SESSOES");
+  drawHeader("3 MAIORES UPTIMES");
   for (uint8_t index = 0; index < 3; ++index) {
     display_.setCursor(4, 21 + index * 14);
     display_.print(index + 1);
     display_.print(". ");
-    if (index < uptime.previousSessionCount()) {
-      char duration[16];
-      formatDuration(uptime.previousSessionSeconds(index), duration, sizeof(duration));
+    if (index < uptime.longestSessionCount()) {
+      char duration[32];
+      formatRecordDuration(uptime.longestSessionSeconds(index), duration, sizeof(duration));
       display_.print(duration);
     } else {
       display_.print("--");
